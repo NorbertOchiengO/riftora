@@ -1,0 +1,34 @@
+[functions.enquiry]
+verify_jwt = false
+
+[functions.booking-request]
+verify_jwt = false
+
+[functions.testimonial]
+verify_jwt = false
+
+[functions.shop-checkout]
+verify_jwt = false
+
+[functions.shop-order-status]
+verify_jwt = false
+
+# Called by Safaricom / Stripe, not by browsers; protected by a secret URL
+# token (M-Pesa) and a signature (Stripe) instead of a Supabase JWT.
+[functions.mpesa-callback]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+# Staff-only functions. The browser sends the signed-in user's JWT; the function
+# verifies it itself and checks the caller's staff profile in the database, so the
+# gateway check is off only to let CORS preflight requests through.
+[functions.staff-invite]
+verify_jwt = false
+
+[functions.booking-notify]
+verify_jwt = false
+
+[functions.departure-notify]
+verify_jwt = false
