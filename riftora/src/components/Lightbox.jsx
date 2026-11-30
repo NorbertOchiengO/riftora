@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { motion } from "motion/react";
+import { motion, useMotionValue, useTransform } from "motion/react";
 import { X } from "lucide-react";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock.js";
 import { useFocusTrap } from "../lib/useFocusTrap.js";
@@ -13,6 +13,9 @@ import { SafeImage } from "./SafeImage.jsx";
 export function Lightbox({ images, index, onClose, onNavigate }) {
   useBodyScrollLock(true);
   const img = images[index];
+  const dragX = useMotionValue(0);
+  const tilt = useTransform(dragX, [-320, 0, 320], [-9, 0, 9]);
+  const lift = useTransform(dragX, [-320, 0, 320], [10, 0, 10]);
   const rootRef = useRef(null);
   const closeBtnRef = useRef(null);
 
@@ -88,32 +91,46 @@ export function Lightbox({ images, index, onClose, onNavigate }) {
                 key={i}
                 initial={false}
                 animate={{
-                  x: d * 34,
+                  x: d * 36,
                   rotate: d * 3.5,
                   scale: 1 - abs * 0.045,
                   opacity: abs > 2 ? 0 : 1,
                   filter: `brightness(${1 - abs * 0.22})`,
                 }}
-                transition={{ type: "spring", stiffness: 260, damping: 28 }}
+                transition={{
+                  type: "spring",
+                  stiffness: 140,
+                  damping: 20,
+                  mass: 0.9,
+                  opacity: { duration: 0.35, ease: "easeOut" },
+                  filter: { duration: 0.45, ease: "easeOut" },
+                }}
                 style={{ zIndex: 10 - abs, pointerEvents: abs > 2 ? "none" : "auto" }}
-                drag={front && n > 1 ? "x" : false}
-                dragSnapToOrigin
-                dragElastic={0.35}
-                onDragEnd={(_, info) => {
-                  if (info.offset.x < -70) onNavigate(1);
-                  else if (info.offset.x > 70) onNavigate(-1);
-                }}
-                onClick={() => {
-                  if (!front) onNavigate(d);
-                }}
-                className={`absolute inset-0 overflow-hidden rounded-xl shadow-2xl shadow-black/50 ${front ? "cursor-grab" : "cursor-pointer"}`}
+                className="absolute inset-0"
               >
-                <SafeImage
-                  src={front ? urlOf(im) : im.src}
-                  alt={front ? im.alt : ""}
-                  draggable={false}
-                  className="h-full w-full select-none object-cover"
-                />
+                <motion.div
+                  drag={front && n > 1 ? "x" : false}
+                  dragSnapToOrigin
+                  dragElastic={0.6}
+                  dragTransition={{ bounceStiffness: 220, bounceDamping: 24 }}
+                  whileTap={front ? { cursor: "grabbing" } : undefined}
+                  style={front ? { x: dragX, rotate: tilt, y: lift } : undefined}
+                  onDragEnd={(_, info) => {
+                    if (info.offset.x < -60 || info.velocity.x < -500) onNavigate(1);
+                    else if (info.offset.x > 60 || info.velocity.x > 500) onNavigate(-1);
+                  }}
+                  onClick={() => {
+                    if (!front) onNavigate(d);
+                  }}
+                  className={`h-full w-full overflow-hidden rounded-xl shadow-2xl shadow-black/50 ${front ? "cursor-grab" : "cursor-pointer"}`}
+                >
+                  <SafeImage
+                    src={front ? urlOf(im) : im.src}
+                    alt={front ? im.alt : ""}
+                    draggable={false}
+                    className="h-full w-full select-none object-cover"
+                  />
+                </motion.div>
               </motion.div>
             );
           })}
