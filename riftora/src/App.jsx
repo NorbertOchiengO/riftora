@@ -7,6 +7,7 @@ import { EnquiryProvider } from "./lib/enquiryContext.jsx";
 import { CartProvider } from "./lib/cartContext.jsx";
 import Home from "./pages/Home.jsx";
 import Experiences from "./pages/Experiences.jsx";
+import AllExperiences from "./pages/AllExperiences.jsx";
 import Campaigns from "./pages/Campaigns.jsx";
 import Shop from "./pages/Shop.jsx";
 import Cart from "./pages/Cart.jsx";
@@ -26,6 +27,7 @@ const Admin = lazy(() => import("./pages/Admin.jsx"));
 const routes = {
   "/": Home,
   "/experiences": Experiences,
+  "/experiences/all": AllExperiences,
   "/campaigns": Campaigns,
   "/shop": Shop,
   "/cart": Cart,
