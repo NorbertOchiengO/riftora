@@ -10,6 +10,8 @@ import { usePageMeta } from "../lib/usePageMeta.js";
 import { categoryById } from "../data/categories.js";
 import { countByCategory } from "../lib/categoryCounts.js";
 
+const FEATURED = 6; // the rest live on /experiences/all
+
 export default function Experiences() {
   const experiences = useExperiences();
   const [params, setParams] = useSearchParams();
@@ -55,6 +57,7 @@ export default function Experiences() {
           </div>
           <ExperiencesGrid
             categoryId={category?.id ?? null}
+            limit={category ? null : FEATURED}
             emptyTo={category ? `/plan?category=${category.id}` : "/plan"}
             emptyTitle={category ? `${category.name}: coming soon.` : undefined}
             emptyBody={
@@ -63,6 +66,15 @@ export default function Experiences() {
                 : undefined
             }
           />
+          {!category && experiences.length > FEATURED && (
+            <div className="mt-10 flex flex-col items-center gap-3 rounded-2xl border border-forest-800/10 bg-sand-50 p-6 text-center">
+              <p className="font-display text-2xl font-semibold text-forest-800">See all experiences</p>
+              <p className="max-w-lg text-sm text-forest-700 text-pretty">
+                Browse every experience in one feed and read comments from travellers who went.
+              </p>
+              <Button to="/experiences/all" variant="forest">See all experiences</Button>
+            </div>
+          )}
         </div>
       </section>
 
