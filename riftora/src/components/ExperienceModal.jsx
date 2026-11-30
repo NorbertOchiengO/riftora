@@ -88,9 +88,13 @@ export function ExperienceModal({ experience, onClose, onRequest, preview = fals
             aria-modal="true"
             aria-labelledby="exp-modal-title"
             initial={{ opacity: 0, y: 40, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
+            // While the photo viewer is open the panel steps aside (it stays
+            // mounted, so tab and scroll position are kept) and returns on close.
+            animate={lightbox !== null ? { opacity: 0, y: 24, scale: 0.97 } : { opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.98 }}
-            transition={{ duration: 0.35, ease: "easeOut" }}
+            transition={{ duration: 0.4, ease: "easeInOut" }}
+            style={lightbox !== null ? { pointerEvents: "none" } : undefined}
+            aria-hidden={lightbox !== null ? true : undefined}
             onClick={(e) => e.stopPropagation()}
             className="mx-auto my-8 w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-2xl bg-sand-50 shadow-2xl sm:my-12"
           >
