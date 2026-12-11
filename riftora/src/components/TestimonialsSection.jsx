@@ -11,7 +11,7 @@ const isHttps = (v) => typeof v === "string" && /^https:\/\//i.test(v);
 
 // Photo avatar when a valid image is available, otherwise (or if it fails to
 // load) the author's initial on a brand block — never a broken image icon.
-function Avatar({ name, photoUrl }) {
+export function Avatar({ name, photoUrl }) {
   const [failedUrl, setFailedUrl] = useState(null);
   const showPhoto = isHttps(photoUrl) && failedUrl !== photoUrl;
   if (showPhoto) {
@@ -36,7 +36,7 @@ function Avatar({ name, photoUrl }) {
   );
 }
 
-function Stars({ rating }) {
+export function Stars({ rating }) {
   return (
     <div className="flex gap-0.5" role="img" aria-label={`Rated ${rating} out of 5 stars`}>
       {[1, 2, 3, 4, 5].map((n) => (

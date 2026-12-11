@@ -15,6 +15,9 @@ import {
   TableWrap, inputCls, td, th, useRows, useToast,
 } from "./ui.jsx";
 
+// Only columns granted to the dashboard role (select * is refused by column grants).
+const EXPERIENCE_COLUMNS =
+  "id, slug, status, title, tagline, description, full_description, category, category_slug, booking_mode, is_active, duration_label, price_from, price_currency, price_note, pricing_unit, availability_note, available_from, available_to, min_group_size, max_group_size, sort_order, itinerary, gallery, hero_image, card_image, poster_path, poster_alt, destination, location, highlights, includes, excludes, important_info, published_at, updated_at";
 const STATUS_FILTERS = ["all", "draft", "review", "published", "unpublished", "archived"];
 const MODE_HELP = {
   enquiry: "Visitors can send an enquiry only.",
@@ -160,7 +163,7 @@ export function ExperiencesPanel() {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null); // { id|null }
   const [previewing, setPreviewing] = useState(null);
-  const { rows, error, reload } = useRows(() => supabase.from("experiences").select("*"));
+  const { rows, error, reload } = useRows(() => supabase.from("experiences").select(EXPERIENCE_COLUMNS));
   useEffect(() => { if (params.get("q") !== null) setSearch(params.get("q") ?? ""); if (STATUS_FILTERS.includes(params.get("f"))) setStatus(params.get("f")); }, [params]);
   useEffect(() => setPage(1), [search, cat, status]);
 
