@@ -4,6 +4,7 @@
 // from THAT row, never from anything the client sent, whether the call is allowed.
 // Dependencies are injected so the handlers are testable without Deno or a network.
 import { bookingStatusEmail, departureEmail, sendEmail, staffInviteEmail, mailConfigured, type BookingMail, type DepartureInfo } from "./email.ts";
+import { sendOrderConfirmation } from "./shop.ts";
 import { corsHeaders, json, readJson } from "./http.ts";
 import { limited } from "./ratelimit.ts";
 import type { Ctx } from "./handlers.ts";
@@ -21,6 +22,7 @@ type Profile = {
   display_name: string | null;
   can_manage_bookings: boolean;
   can_manage_operations: boolean;
+  can_manage_shop: boolean;
 };
 type Auth = { ok: true; uid: string; profile: Profile } | { ok: false; response: Response };
 
@@ -33,7 +35,7 @@ async function authenticate(req: Request, c: C, headers: Record<string, string>)
   if (error || !uid) return { ok: false, response: json({ error: "Please sign in again." }, 401, headers) };
   const { data: p, error: pe } = await c.db
     .from("staff_profiles")
-    .select("user_id, role, is_active, display_name, can_manage_bookings, can_manage_operations")
+    .select("user_id, role, is_active, display_name, can_manage_bookings, can_manage_operations, can_manage_shop")
     .eq("user_id", uid)
     .maybeSingle();
   if (pe) {
@@ -282,6 +284,30 @@ export async function handleBookingNotify(req: Request, ctx: Ctx): Promise<Respo
     return json({ ok: true, sent: r === "sent", duplicate: r === "duplicate", status: b.status }, 200, headers);
   } catch (err) {
     console.error("booking-notify error:", (err as Error)?.message);
+    return json({ error: GENERIC }, 500, headers);
+  }
+}
+
+// ===========================================================================
+// order-notify: confirmation email after staff confirm an M-Pesa code
+// ===========================================================================
+export async function handleOrderNotify(req: Request, ctx: Ctx): Promise<Response> {
+  const o = await prologue(req, ctx);
+  if (o.done) return o.done;
+  const { c, headers } = o;
+  const body = o.body as Record<string, unknown>;
+  try {
+    const a = await authenticate(req, c, headers);
+    if (!a.ok) return a.response;
+    if (a.profile.role !== "owner" && !a.profile.can_manage_shop) return json({ error: "You don't have access to this." }, 403, headers);
+    if (typeof body.orderId !== "string" || !UUID_RE.test(body.orderId)) return json({ error: "Unknown order." }, 400, headers);
+    if (!mailConfigured(c.env)) return json({ ok: true, sent: false, reason: "email_not_configured" }, 200, headers);
+    // sendOrderConfirmation only sends for an order the database says is paid, and only once.
+    const r = await sendOrderConfirmation(c as any, body.orderId);
+    if (r === "failed") return json({ error: "The email could not be sent. You can try again." }, 502, headers);
+    return json({ ok: true, sent: r === "sent" }, 200, headers);
+  } catch (err) {
+    console.error("order-notify error:", (err as Error)?.message);
     return json({ error: GENERIC }, 500, headers);
   }
 }

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ImagePlus, Package, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabase.js";
+import { callStaffFunction } from "../../lib/opsApi.js";
 import { products as builtIn, shopCategories, formatKES } from "../../data/products.js";
 import { removeMedia, uploadProductImage, pathFromUrl } from "../../lib/mediaUpload.js";
 import { SafeImage } from "../SafeImage.jsx";
@@ -321,6 +322,18 @@ function OrderModal({ order, onClose, onSaved }) {
   const toast = useToast();
   const { rows: items } = useRows(() => supabase.from("shop_order_items").select("id, product_id, name, unit_price, qty").eq("order_id", order.id), [order.id]);
   const { rows: payments } = useRows(() => supabase.from("payments").select("id, provider, status, amount, currency, receipt, result_desc, created_at").eq("order_id", order.id).order("created_at"), [order.id]);
+  const { rows: claims, reload: reloadClaims } = useRows(() => supabase.from("payment_claims").select("id, code, status, created_at").eq("order_id", order.id).order("created_at"), [order.id]);
+  const [reviewing, setReviewing] = useState(null);
+  async function review(claim, approve) {
+    setReviewing(claim.id); setErr(null);
+    const { error } = await supabase.rpc("review_payment_claim", { p_claim: claim.id, p_approve: approve });
+    if (error) { setReviewing(null); setErr("Couldn't update that code. Check your permission and try again."); return; }
+    if (approve) {
+      const r = await callStaffFunction("order-notify", { orderId: order.id }).catch(() => null);
+      toast.success(r?.ok === false ? "Marked paid. The confirmation email could not be sent." : "Marked paid. The customer has been emailed.");
+    } else toast.success("Code rejected.");
+    setReviewing(null); reloadClaims(); onSaved();
+  }
   const [fulfil, setFulfil] = useState(order.fulfilment_status);
   const [note, setNote] = useState(order.staff_note ?? "");
   const [busy, setBusy] = useState(false);
@@ -363,6 +376,25 @@ function OrderModal({ order, onClose, onSaved }) {
             </ul>
           )}
         </div>
+        {claims && claims.length > 0 && (
+          <div>
+            <p className="mb-1 font-semibold">M-Pesa codes entered by the customer</p>
+            <ul className="space-y-2">
+              {claims.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-forest-800/10 px-3 py-2">
+                  <span className="font-mono tracking-wider">{c.code}</span><StatusBadge status={c.status} />
+                  {c.status === "pending" && !paid && (
+                    <span className="ml-auto flex gap-2">
+                      <Btn tone="quiet" loading={reviewing === c.id} onClick={() => review(c, false)}>Reject</Btn>
+                      <Btn tone="forest" loading={reviewing === c.id} onClick={() => review(c, true)}>Confirm payment</Btn>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-forest-700">Only confirm after you have found this code, with the right amount ({formatKES(Number(order.subtotal))}), in your M-Pesa statement.</p>
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField id="o-fulfil" label="Fulfilment" hint={paid ? undefined : "Available once the order is paid."}>
             <select id="o-fulfil" className={inputCls(false)} value={fulfil} disabled={!paid} onChange={(e) => setFulfil(e.target.value)}>

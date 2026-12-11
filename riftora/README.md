@@ -228,6 +228,29 @@ Setup you must do by hand (the code cannot do this for you):
 6. A person who accepts an invitation lands on `/admin`, chooses a password, and sees only the areas they were given.
    Someone who already has an account just signs in. An existing account counts as "accepted" once it has ever signed in.
 
+### Shop payments: M-Pesa codes and confirmation emails (added 30 Nov 2026)
+
+The owner asked for checkout payments to be built. The code is all in place, but **it still does nothing until you set
+`SHOP_PAYMENTS_ENABLED=true` and the provider secrets**. Nothing is paid or "simulated" by the site itself.
+
+- **Customer flow:** pick M-Pesa or card in the cart, pay, and the order page updates by itself. Under the M-Pesa waiting
+  screen there is an "Already paid? Enter your M-Pesa confirmation code" box.
+- **A typed code never marks an order paid on its own.** If Safaricom already reported that receipt for that order, it is
+  paid. Otherwise the code is queued as a *pending claim*. Staff (Shop permission) open the order in the dashboard,
+  check the code and amount against the M-Pesa statement, then press **Confirm payment** (or Reject). Confirming marks
+  the order paid and emails the customer. One code can only ever be linked to one order.
+- **Emails:** when an order becomes paid (M-Pesa callback, Stripe webhook, or staff confirmation) the customer gets an
+  "order confirmed" email listing items, amount paid and the M-Pesa receipt, and the team address gets a notice. It is sent
+  once per order. It needs the same `RESEND_API_KEY` / `EMAIL_FROM` secrets as the other emails; without them the
+  order is still marked paid and no email is sent.
+- **Dashboard (Shop > Orders):** items ordered, amount paid, M-Pesa receipt, payment status and any customer-entered codes.
+- **Safaricom sandbox:** create an app at developer.safaricom.co.ke, then set `MPESA_ENV=sandbox`, `MPESA_CONSUMER_KEY`,
+  `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE` (sandbox 174379), `MPESA_PASSKEY` (from the Daraja "Test credentials" page)
+  and `MPESA_CALLBACK_TOKEN` (any long random string). The STK push endpoint is the one in your Postman collection.
+  Go-live needs your own paybill/till and Safaricom approval; that cannot be done from this code.
+- **Deploy:** `supabase db push --remote`, then `supabase functions deploy order-notify` and redeploy `shop-order-status`,
+  `mpesa-callback`, `stripe-webhook`.
+
 ### Shop payments (deferred)
 
 > **Merchandise payments are deferred and switched off.** The shop takes **order requests only**. Nothing on the site

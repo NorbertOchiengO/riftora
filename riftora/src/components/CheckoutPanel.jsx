@@ -142,9 +142,21 @@ export function CheckoutPanel({ items, total, methods, onStarted }) {
 /** Polls the order until the payment result arrives. */
 export function PaymentStatus({ pending, cancelled, onPaid, onClose }) {
   const [state, setState] = useState("waiting"); // waiting | paid | failed | slow
-  const [tries, setTries] = useState(0);
-  const paidFired = useRef(false);
-
+  const [code, setCode] = useState("");
+  const [claim, setClaim] = useState({ busy: false, msg: null, error: null });
+  async function sendCode(e) {
+    e.preventDefault();
+    const clean = code.replace(/\s+/g, "").toUpperCase();
+    if (!/^[A-Z0-9]{10}$/.test(clean)) { setClaim({ busy: false, msg: null, error: "An M-Pesa code is 10 letters and numbers, for example QGH7XYZ123." }); return; }
+    setClaim({ busy: true, msg: null, error: null });
+    try {
+      const r = await postFunction("shop-order-status", { action: "claim", reference: pending.reference, email: pending.email, code: clean });
+      if (r.result === "paid") { setState("paid"); return; }
+      setClaim({ busy: false, error: null, msg: "Thank you. We have your code and the team will confirm it against the M-Pesa statement, then email you." });
+    } catch (err) {
+      setClaim({ busy: false, msg: null, error: err?.message || "We couldn't check that code. Please try again." });
+    }
+  }
   useEffect(() => {
     if (state === "paid" || state === "failed") return undefined;
     let stop = false;
@@ -221,6 +233,18 @@ export function PaymentStatus({ pending, cancelled, onPaid, onClose }) {
           Still nothing yet. If you already paid, confirmation can take a few minutes; keep your reference <strong>{pending.reference}</strong>.
           <button type="button" onClick={() => { setTries(0); setState("waiting"); }} className="ml-2 font-semibold underline">Check again</button>
         </p>
+      )}
+      {pending.method === "mpesa" && (
+        <form onSubmit={sendCode} className="mx-auto mt-6 max-w-sm border-t border-forest-800/10 pt-5 text-left">
+          <label htmlFor="mpesa-code" className="text-sm font-semibold text-forest-800">Already paid? Enter your M-Pesa confirmation code</label>
+          <div className="mt-2 flex gap-2">
+            <input id="mpesa-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={14} autoComplete="off" placeholder="QGH7XYZ123"
+              className="min-w-0 flex-1 rounded-lg border border-forest-800/25 bg-white px-3 py-2 font-mono text-sm uppercase tracking-wider text-forest-900" />
+            <button type="submit" disabled={claim.busy} className="rounded-lg bg-forest-800 px-4 py-2 text-sm font-semibold text-sand-50 disabled:opacity-60">{claim.busy ? "Checking" : "Check"}</button>
+          </div>
+          {claim.error && <p role="alert" className="mt-2 text-sm text-clay-700">{claim.error}</p>}
+          {claim.msg && <p className="mt-2 rounded-lg bg-gold-400/30 px-3 py-2 text-sm text-forest-800">{claim.msg}</p>}
+        </form>
       )}
       <p className="mt-4 text-xs text-forest-700">Order reference {pending.reference}</p>
     </div>

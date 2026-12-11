@@ -141,4 +141,41 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM audit_log WHERE action='team.permissions' AND detail->>'shop' = 'true') THEN RAISE EXCEPTION 'FAIL audit shop permission'; END IF;
   RAISE NOTICE 'PASS  shop permission change is audited';
 END $$;
+-- ===== M-Pesa code claims (migration 6)
+SELECT pg_temp.as_user('', 'service_role');
+INSERT INTO shop_orders (id, customer_name, customer_email, subtotal, currency, payment_method) VALUES
+ ('00000000-0000-0000-0000-00000000f003','C3','c3@t.invalid',900,'KES','mpesa'),
+ ('00000000-0000-0000-0000-00000000f004','C4','c4@t.invalid',700,'KES','mpesa'),
+ ('00000000-0000-0000-0000-00000000f005','C5','c5@t.invalid',500,'KES','card');
+INSERT INTO payments (id, order_id, provider, amount, currency, provider_ref) VALUES
+ ('00000000-0000-0000-0000-00000000f103','00000000-0000-0000-0000-00000000f003','mpesa',900,'KES','ws_CO_3');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'),'c3@t.invalid','bad')), 'not_found', 'malformed code is refused');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'),'WRONG@t.invalid','QGH7XYZ123')), 'not_found', 'wrong email looks like no order');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f005'),'c5@t.invalid','QGH7XYZ999')), 'not_found', 'card orders take no M-Pesa code');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'),'C3@T.invalid','qgh7xyz123')), 'pending', 'valid claim is queued (case-insensitive)');
+SELECT pg_temp.eq((SELECT status FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'), 'awaiting_payment', 'a claim never marks the order paid');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f004'),'c4@t.invalid','QGH7XYZ123')), 'in_use', 'one code cannot be claimed by two orders');
+SELECT pg_temp.fail($$SELECT review_payment_claim((SELECT id FROM payment_claims LIMIT 1), true)$$, 'service role is not staff, cannot review');
+RESET ROLE;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000b1','authenticated');
+SELECT pg_temp.rows($$SELECT 1 FROM payment_claims$$, 1, 'shop staff can read claims');
+SELECT pg_temp.fail($$UPDATE payment_claims SET status='verified'$$, 'staff cannot edit claims directly');
+SELECT pg_temp.fail($$INSERT INTO payment_claims (order_id, code) VALUES ('00000000-0000-0000-0000-00000000f004','ABCDEFGH12')$$, 'staff cannot insert claims directly');
+RESET ROLE;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1','authenticated');
+SELECT pg_temp.eq((SELECT review_payment_claim((SELECT id FROM payment_claims LIMIT 1), true) IS NOT NULL), true, 'staff confirms the claim');
+SELECT pg_temp.eq((SELECT status FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'), 'paid', 'confirmed claim marks the order paid');
+SELECT pg_temp.eq((SELECT receipt FROM payments WHERE id='00000000-0000-0000-0000-00000000f103'), 'QGH7XYZ123', 'receipt recorded on the payment');
+SELECT pg_temp.fail($$SELECT review_payment_claim((SELECT id FROM payment_claims LIMIT 1), false)$$, 'a reviewed claim cannot be reviewed again');
+RESET ROLE;
+SELECT pg_temp.as_user('', 'service_role');
+SELECT pg_temp.eq((SELECT submit_payment_claim((SELECT reference FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f003'),'c3@t.invalid','QGH7XYZ123')), 'paid', 'claiming on an already-paid order answers paid');
+RESET ROLE;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000c5','authenticated');
+SELECT pg_temp.fail($$SELECT review_payment_claim(gen_random_uuid(), true)$$, 'unknown claim is refused');
+RESET ROLE;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM audit_log WHERE action='order.claim_verified') THEN RAISE EXCEPTION 'FAIL audit claim'; END IF;
+  RAISE NOTICE 'PASS  claim confirmation is audited';
+END $$;
 ROLLBACK;

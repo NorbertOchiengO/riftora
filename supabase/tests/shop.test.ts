@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { handleMpesaCallback, handleShopCheckout, handleShopOrderStatus, handleStripeWebhook, normaliseKenyanPhone } from "../functions/_shared/shop.ts";
+import { sendOrderConfirmation, handleMpesaCallback, handleShopCheckout, handleShopOrderStatus, handleStripeWebhook, normaliseKenyanPhone } from "../functions/_shared/shop.ts";
 
 type Row = Record<string, any>;
 function fakeDb(seed: Record<string, Row[]> = {}) {
@@ -25,16 +25,17 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
         return { data: single ? rows[0] : rows, error: null };
       }
       const hit = t[name].filter((r) => f.every((x) => x(r)));
-      if (op === "update") { hit.forEach((r) => Object.assign(r, payload)); return { data: null, error: null }; }
+      if (op === "update") { hit.forEach((r) => Object.assign(r, payload)); return { data: hit, error: null }; }
       if (head) return { data: null, count: hit.length, error: null };
       return { data: single ? hit[0] ?? null : hit, error: null };
     };
     const b: any = {
-      select: () => { if (op !== "insert") op = "select"; return b; },
+      select: () => { if (op !== "insert" && op !== "update") op = "select"; return b; },
       insert: (p: any) => { op = "insert"; payload = p; return b; },
       update: (p: any) => { op = "update"; payload = p; return b; },
       eq: (c: string, v: any) => { f.push((r) => r[c] === v); return b; },
       in: (c: string, v: any[]) => { f.push((r) => v.includes(r[c])); return b; },
+      is: (c: string, v: any) => { f.push((r) => (v === null ? r[c] == null : r[c] === v)); return b; },
       gte: () => b,
       single: () => { single = true; return b; },
       maybeSingle: () => { single = true; return b; },
@@ -46,6 +47,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
   };
   const rpc = async (fn: string, args: any) => {
     rpcCalls.push({ fn, args });
+    if (fn === "submit_payment_claim") return { data: args.p_reference === "ORD-ABCD2345" ? "pending" : "not_found", error: null };
     const pay = t.payments.find((p) => p.id === args.p_payment);
     if (!pay) return { data: false, error: null };
     if (fn === "mark_order_paid") {
@@ -326,4 +328,63 @@ test("deferred: M-Pesa callback and Stripe webhook return 503 and touch nothing"
   const b = await handleStripeWebhook(new Request("https://x/fn", { method: "POST", body: "{}" }), { db, env: ENV_OFF });
   assert.equal(a.status, 503); assert.equal(b.status, 503);
   assert.equal(db.t.payments?.length ?? 0, 0);
+});
+
+// ---- paid-order emails and M-Pesa code claims
+const MAIL = { RESEND_API_KEY: "re_x", EMAIL_FROM: "RIFTORA <orders@example.invalid>", NOTIFY_EMAIL: "team@example.invalid" };
+function mailFetch(ok = true) {
+  const sent: { to: string[]; subject: string; html: string }[] = [];
+  const impl = (async (_u: any, init: any) => { if (ok) sent.push(JSON.parse(init.body)); return new Response("{}", { status: ok ? 200 : 500 }); }) as unknown as typeof fetch;
+  return { sent, impl };
+}
+const seedPaid = () => {
+  const db = seedPay();
+  db.t.shop_orders[0] = { id: "o1", status: "awaiting_payment", reference: "ORD-ABCD2345", customer_name: "Amina", customer_email: "a@b.co", subtotal: 3600, currency: "KES", payment_method: "mpesa", delivery_note: null, confirmation_sent_at: null };
+  db.t.shop_order_items.push({ order_id: "o1", name: "Safari Hat", qty: 2, unit_price: 1800 });
+  return db;
+};
+
+test("paid M-Pesa callback emails the customer and the team once, with items, amount and receipt", async () => {
+  const db = seedPaid(); const m = mailFetch();
+  const env = { ...ENV_BOTH, ...MAIL };
+  await handleMpesaCallback(post(cbBody(), "https://x/fn?token=tok-123"), { db, env, fetchImpl: m.impl });
+  assert.equal(m.sent.length, 2);
+  const cust = m.sent.find((x) => x.to[0] === "a@b.co")!;
+  assert.match(cust.subject, /ORD-ABCD2345/);
+  for (const t of ["Safari Hat", "QWE1RTY2", "3,600"]) assert.ok(cust.html.includes(t), t);
+  assert.deepEqual(m.sent.find((x) => x.to[0] === "team@example.invalid")?.to, ["team@example.invalid"]);
+  // the same result delivered again sends nothing more
+  await handleMpesaCallback(post(cbBody(), "https://x/fn?token=tok-123"), { db, env, fetchImpl: m.impl });
+  assert.equal(m.sent.length, 2);
+});
+
+test("order confirmation: not sent for an unpaid order, and a failed send can be retried", async () => {
+  const db = seedPaid(); const env = { ...ENV_BOTH, ...MAIL };
+  const bad = mailFetch(false), good = mailFetch();
+  assert.equal(await sendOrderConfirmation({ db, env, fetchImpl: bad.impl } as any, "o1"), "skipped"); // still awaiting payment
+  db.t.shop_orders[0].status = "paid"; db.t.payments[0].status = "succeeded"; db.t.payments[0].receipt = "QWE1RTY2";
+  assert.equal(await sendOrderConfirmation({ db, env, fetchImpl: bad.impl } as any, "o1"), "failed");
+  assert.equal(db.t.shop_orders[0].confirmation_sent_at, null);
+  assert.equal(await sendOrderConfirmation({ db, env, fetchImpl: good.impl } as any, "o1"), "sent");
+  assert.equal(await sendOrderConfirmation({ db, env, fetchImpl: good.impl } as any, "o1"), "skipped");
+});
+
+test("order confirmation: skipped quietly when email is not configured", async () => {
+  const db = seedPaid(); db.t.shop_orders[0].status = "paid";
+  assert.equal(await sendOrderConfirmation({ db, env: ENV_BOTH } as any, "o1"), "skipped");
+});
+
+test("M-Pesa code claim: validated, needs the right order, never marks anything paid by itself", async () => {
+  const db = seedPaid();
+  const claim = (b: any, env: any = ENV_BOTH) => handleShopOrderStatus(post({ action: "claim", reference: "ORD-ABCD2345", email: "a@b.co", ...b }), { db, env });
+  assert.equal((await claim({ code: "abc" })).status, 400);
+  assert.equal((await claim({ code: "QGH7-XYZ12!" })).status, 400);
+  let r = await claim({ code: "qgh7 xyz123" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, result: "pending" });
+  assert.equal(db.rpcCalls.find((c) => c.fn === "submit_payment_claim")!.args.p_code, "QGH7XYZ123");
+  assert.equal(db.t.shop_orders[0].status, "awaiting_payment");
+  assert.equal(db.rpcCalls.some((c) => c.fn === "mark_order_paid"), false);
+  assert.equal((await claim({ reference: "ORD-ZZZZ2345", code: "QGH7XYZ123" })).status, 404);
+  assert.equal((await claim({ code: "QGH7XYZ123" }, {})).status, 503); // payments switched off
 });

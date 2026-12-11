@@ -249,3 +249,39 @@ export function staffInviteEmail(p: { name: string; inviterName?: string | null;
     ),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Shop: paid-order confirmation (customer) and notice (team)
+// ---------------------------------------------------------------------------
+export type OrderMail = {
+  reference: string;
+  name: string;
+  currency: string;
+  total: number;
+  method: "mpesa" | "card";
+  receipt?: string | null;
+  items: { name: string; qty: number; unit: number }[];
+  delivery?: string | null;
+};
+const money = (n: number, cur: string) => `${cur} ${Number(n).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+function orderRows(o: OrderMail): [string, string][] {
+  return [
+    ["Order", o.reference],
+    ...o.items.map((i): [string, string] => [`${i.qty} x ${i.name}`, money(i.unit * i.qty, o.currency)]),
+    ["Amount paid", money(o.total, o.currency)],
+    ["Paid with", o.method === "mpesa" ? "M-Pesa" : "Card"],
+    ...(o.receipt ? ([[o.method === "mpesa" ? "M-Pesa confirmation" : "Payment reference", o.receipt]] as [string, string][]) : []),
+  ];
+}
+export function orderConfirmationEmail(o: OrderMail) {
+  return {
+    subject: oneLine(`Your RIFTORA order is confirmed ${o.reference}`),
+    html: shell("Thank you, your payment is received", `<p>Hi ${escapeHtml(o.name)},</p><p>We have received your payment. Here is your order.</p>${table(orderRows(o))}<p style="color:${MUTED};font-size:13px;">The team will be in touch about delivery. Keep your order number handy if you contact us.</p>`),
+  };
+}
+export function orderTeamEmail(o: OrderMail, customerEmail: string) {
+  return {
+    subject: oneLine(`Paid order ${o.reference}: ${money(o.total, o.currency)}`),
+    html: shell("A shop order was paid", `${table([...orderRows(o), ["Customer", `${o.name} <${customerEmail}>`], ...(o.delivery ? ([["Delivery notes", o.delivery]] as [string, string][]) : [])])}<p style="color:${MUTED};font-size:13px;">Open the Shop section of the dashboard to pack and dispatch.</p>`),
+  };
+}

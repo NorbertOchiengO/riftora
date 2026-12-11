@@ -5,6 +5,7 @@
 import { PRODUCTS, SHOP_CURRENCY } from "./catalog.ts";
 import { corsHeaders, isBot, json, readJson } from "./http.ts";
 import { clientIp, limited } from "./ratelimit.ts";
+import { mailConfigured, notifyList, orderConfirmationEmail, orderTeamEmail, sendEmail } from "./email.ts";
 import type { Ctx } from "./handlers.ts";
 
 export type ShopEnv = {
@@ -259,6 +260,44 @@ export async function handleShopCheckout(req: Request, ctx: Ctx): Promise<Respon
   }
 }
 
+
+// ---- paid-order emails ------------------------------------------------------
+/**
+ * Sends the customer's "order confirmed" email and a notice to the team, once per
+ * order (confirmation_sent_at is claimed atomically first). Best effort: it never
+ * throws, and a failed send releases the claim so a later call can retry.
+ */
+export async function sendOrderConfirmation(c: C, orderId: string): Promise<"sent" | "skipped" | "failed"> {
+  try {
+    if (!mailConfigured(c.env)) return "skipped";
+    const { data: claimed } = await c.db.from("shop_orders").update({ confirmation_sent_at: (c.now ?? new Date()).toISOString() })
+      .eq("id", orderId).eq("status", "paid").is("confirmation_sent_at", null).select("id");
+    if (!Array.isArray(claimed) || claimed.length === 0) return "skipped"; // not paid, or already sent
+    const { data: o } = await c.db.from("shop_orders").select("id, reference, customer_name, customer_email, delivery_note, subtotal, currency, payment_method").eq("id", orderId).maybeSingle();
+    const { data: items } = await c.db.from("shop_order_items").select("name, qty, unit_price").eq("order_id", orderId);
+    const { data: pays } = await c.db.from("payments").select("receipt, amount, status").eq("order_id", orderId).eq("status", "succeeded");
+    const pay = Array.isArray(pays) ? pays[0] : null;
+    if (!o) throw new Error("order vanished");
+    const mail: any = {
+      reference: o.reference, name: o.customer_name, currency: o.currency, total: Number(pay?.amount ?? o.subtotal), method: o.payment_method,
+      receipt: pay?.receipt ?? null, delivery: o.delivery_note,
+      items: (items ?? []).map((i: any) => ({ name: i.name, qty: i.qty, unit: Number(i.unit_price) })),
+    };
+    const ok = await sendEmail(c.env, { to: [o.customer_email], ...orderConfirmationEmail(mail) }, c.fetchImpl);
+    const team = notifyList(c.env);
+    if (team.length) await sendEmail(c.env, { to: team, ...orderTeamEmail(mail, o.customer_email) }, c.fetchImpl);
+    if (!ok) {
+      await c.db.from("shop_orders").update({ confirmation_sent_at: null }).eq("id", orderId);
+      return "failed";
+    }
+    return "sent";
+  } catch (e) {
+    console.error("sendOrderConfirmation error:", (e as Error).message);
+    try { await c.db.from("shop_orders").update({ confirmation_sent_at: null }).eq("id", orderId); } catch { /* ignore */ }
+    return "failed";
+  }
+}
+
 // ---- shop-order-status ----------------------------------------------------
 export async function handleShopOrderStatus(req: Request, ctx: Ctx): Promise<Response> {
   const c = ctx as C;
@@ -270,6 +309,17 @@ export async function handleShopOrderStatus(req: Request, ctx: Ctx): Promise<Res
   const email = text(parsed.body.email, 254).toLowerCase();
   if (!REF_RE.test(reference) || !EMAIL_RE.test(email)) return json({ error: "Order not found." }, 404, headers);
   try {
+    if (parsed.body.action === "claim") {
+      if (!paymentsEnabled(c.env)) return json({ error: "That payment method is not available right now." }, 503, headers);
+      const code = text(parsed.body.code, 40).toUpperCase().replace(/\s+/g, "");
+      if (!/^[A-Z0-9]{10}$/.test(code)) return json({ error: "An M-Pesa code is 10 letters and numbers, for example QGH7XYZ123." }, 400, headers);
+      if (await limited(c.db, "shop-claim", clientIp(req), 12, 3600, salt(c))) return json({ error: TOO_MANY }, 429, headers);
+      const { data: res, error: cErr } = await c.db.rpc("submit_payment_claim", { p_reference: reference, p_email: email, p_code: code });
+      if (cErr) { console.error("Claim failed:", cErr.message); return json({ error: GENERIC }, 500, headers); }
+      if (res === "not_found") return json({ error: "Order not found." }, 404, headers);
+      if (res === "in_use") return json({ error: "That code is already linked to another order. Please check it or contact us." }, 409, headers);
+      return json({ ok: true, result: res === "paid" ? "paid" : "pending" }, 200, headers);
+    }
     if (await limited(c.db, "shop-status", clientIp(req), 120, 600, salt(c))) return json({ error: TOO_MANY }, 429, headers);
     const { data, error } = await c.db.from("shop_orders").select("status, payment_method, customer_email").eq("reference", reference).maybeSingle();
     if (error) return json({ error: GENERIC }, 500, headers);
@@ -306,7 +356,7 @@ export async function handleMpesaCallback(req: Request, ctx: Ctx): Promise<Respo
   const checkoutId = typeof cb?.CheckoutRequestID === "string" ? cb.CheckoutRequestID : "";
   if (!checkoutId) return ack();
   try {
-    const { data: pay, error } = await c.db.from("payments").select("id, amount, status").eq("provider", "mpesa").eq("provider_ref", checkoutId).maybeSingle();
+    const { data: pay, error } = await c.db.from("payments").select("id, order_id, amount, status").eq("provider", "mpesa").eq("provider_ref", checkoutId).maybeSingle();
     if (error) { console.error("Callback lookup failed:", error.message); return new Response("Retry", { status: 500 }); } // let Safaricom retry
     if (!pay || pay.status !== "initiated") return ack(); // unknown or already settled: idempotent
     const code = String(cb.ResultCode);
@@ -323,6 +373,7 @@ export async function handleMpesaCallback(req: Request, ctx: Ctx): Promise<Respo
       }
       const { error: e2 } = await c.db.rpc("mark_order_paid", { p_payment: pay.id, p_receipt: receipt, p_code: code, p_desc: String(cb.ResultDesc ?? "") });
       if (e2) { console.error("mark_order_paid failed:", e2.message); return new Response("Retry", { status: 500 }); }
+      await sendOrderConfirmation(c, pay.order_id);
     } else {
       await c.db.rpc("mark_payment_failed", { p_payment: pay.id, p_status: code === "1032" ? "cancelled" : "failed", p_code: code, p_desc: String(cb.ResultDesc ?? "") });
     }
@@ -364,7 +415,7 @@ export async function handleStripeWebhook(req: Request, ctx: Ctx): Promise<Respo
   const ack = () => new Response(JSON.stringify({ received: true }), { status: 200, headers: { "Content-Type": "application/json" } });
   if (!s || typeof s.id !== "string") return ack();
   try {
-    const { data: pay, error } = await c.db.from("payments").select("id, amount, currency, status").eq("provider", "stripe").eq("provider_ref", s.id).maybeSingle();
+    const { data: pay, error } = await c.db.from("payments").select("id, order_id, amount, currency, status").eq("provider", "stripe").eq("provider_ref", s.id).maybeSingle();
     if (error) return new Response("Retry", { status: 500 });
     if (!pay || pay.status !== "initiated") return ack();
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
@@ -377,6 +428,7 @@ export async function handleStripeWebhook(req: Request, ctx: Ctx): Promise<Respo
       }
       const { error: e2 } = await c.db.rpc("mark_order_paid", { p_payment: pay.id, p_receipt: String(s.payment_intent ?? s.id), p_code: "paid", p_desc: "Stripe Checkout" });
       if (e2) return new Response("Retry", { status: 500 });
+      await sendOrderConfirmation(c, pay.order_id);
     } else if (event.type === "checkout.session.expired") {
       await c.db.rpc("mark_payment_failed", { p_payment: pay.id, p_status: "cancelled", p_code: "expired", p_desc: "Checkout session expired" });
     } else if (event.type === "checkout.session.async_payment_failed") {

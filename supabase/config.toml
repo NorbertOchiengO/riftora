@@ -30,5 +30,8 @@ verify_jwt = false
 [functions.booking-notify]
 verify_jwt = false
 
+[functions.order-notify]
+verify_jwt = false
+
 [functions.departure-notify]
 verify_jwt = false
