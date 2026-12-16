@@ -1,0 +1,174 @@
+@import "tailwindcss";
+
+/*
+ * RIFTORA design tokens.
+ *
+ * Official palette (brand colour card):
+ *   Deep Forest   #0F3D3A  -> forest-800   dominant brand colour
+ *   Golden Hour   #F4B13B  -> gold-400     primary accent / calls to action
+ *   Terracotta    #E0745E  -> clay-400     secondary accent / variety
+ *   Warm Sand     #F2E6D6  -> sand-200     light surfaces / breathing space
+ * The other steps in each scale are tints and shades of the same hue, used for
+ * hover states, borders and text that must stay readable (see the contrast
+ * notes next to each scale).
+ */
+@theme {
+  /* Deep Forest — sand-200 text on forest-800 is 9.8:1, gold-400 on it 6.4:1 */
+  --color-forest-50: #eef4f3;
+  --color-forest-100: #d5e3e1;
+  --color-forest-200: #aac6c2;
+  --color-forest-300: #78a09b;
+  --color-forest-400: #4b7873;
+  --color-forest-500: #2f5e59;
+  --color-forest-600: #1d4c48;
+  --color-forest-700: #164440;
+  --color-forest-800: #0f3d3a; /* BRAND */
+  --color-forest-900: #0a2b29;
+  --color-forest-950: #061e1d;
+
+  /* Golden Hour — forest-800 text on gold-400 is 6.4:1 */
+  --color-gold-100: #fdf0d3;
+  --color-gold-200: #fbe1a8;
+  --color-gold-300: #f8cb77;
+  --color-gold-400: #f4b13b; /* BRAND */
+  --color-gold-500: #e09a1c;
+  --color-gold-600: #b87a0d;
+  --color-gold-700: #8a5a06;
+  --color-gold-800: #6b4505;
+
+  /* Terracotta Clay — forest-950 text on clay-400 is 5.6:1; clay-700 text on sand-200 is 4.9:1 */
+  --color-clay-100: #fbe6e1;
+  --color-clay-200: #f5c9bf;
+  --color-clay-300: #eba192;
+  --color-clay-400: #e0745e; /* BRAND */
+  --color-clay-500: #cf5e47;
+  --color-clay-600: #b94b35;
+  --color-clay-700: #a8432e;
+  --color-clay-800: #8f3623;
+
+  /* Warm Sand */
+  --color-sand-50: #faf5ec;
+  --color-sand-100: #f6eee2;
+  --color-sand-200: #f2e6d6; /* BRAND */
+  --color-sand-300: #e7d6bf;
+  --color-sand-400: #d8c2a2;
+  --color-sand-500: #b8a07e;
+
+  /* Typography */
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-sand-200);
+    color: var(--color-forest-800);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--color-gold-400);
+    color: var(--color-forest-900);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-clay-600);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  /* On forest surfaces the focus ring switches to gold so it stays visible. */
+  .on-forest :focus-visible {
+    outline-color: var(--color-gold-400);
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  .text-pretty {
+    text-wrap: pretty;
+  }
+}
+
+/* Anchored sections sit below the fixed navbar instead of underneath it. */
+section[id],
+footer[id],
+[id].scroll-target {
+  scroll-margin-top: 5.5rem;
+}
+
+/* Custom scrollbar — subtle, on-brand */
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-sand-300);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-forest-500);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-forest-700);
+}
+
+/*
+ * Team dashboard theme (src/pages/Admin.jsx).
+ * Dark mode re-maps the brand scales inside `.rift-admin.dark` only, so the
+ * public site is untouched. Text/background pairs are inverted together, which
+ * keeps the contrast the light theme was designed with. The sidebar and the
+ * "fixed" buttons use explicit colours and look the same in both themes.
+ */
+.rift-admin {
+  font-family: var(--font-sans);
+  color-scheme: light;
+}
+.rift-admin .btn-gold-fixed { color: #0f3d3a; }
+.rift-admin .btn-clay-fixed { color: #ffffff; }
+.rift-admin.dark {
+  color-scheme: dark;
+  --color-white: #123633;
+  --color-sand-50: #0f2f2c;
+  --color-sand-100: #0b2523;
+  --color-sand-200: #0b2523;
+  --color-sand-300: #1d4a45;
+  --color-sand-400: #2c5b56;
+  --color-sand-500: #4b7873;
+  --color-forest-50: #153e3a;
+  --color-forest-100: #1d4a45;
+  --color-forest-200: #2c5b56;
+  --color-forest-300: #4b7873;
+  --color-forest-400: #78a09b;
+  --color-forest-500: #8fb0aa;
+  --color-forest-600: #b0c7c2;
+  --color-forest-700: #c9d8d4;
+  --color-forest-800: #eadfcd;
+  --color-forest-900: #f6eee2;
+  --color-gold-100: #4a3a12;
+  --color-gold-200: #5c4714;
+  --color-gold-800: #f6d68f;
+  --color-clay-100: #4a2a24;
+  --color-clay-600: #f0a08d;
+  --color-clay-700: #f0a08d;
+  --color-clay-800: #f5c9bf;
+}
+.rift-admin.dark .btn-clay-fixed { background-color: #a8432e; }
+.rift-admin.dark .btn-clay-fixed:hover { background-color: #8f3623; }
+.rift-admin.dark .dark-tone-gold { color: #f6d68f; }
+.rift-admin.dark ::selection { background-color: var(--color-gold-400); color: #0a2b29; }
+.rift-admin :focus-visible { outline-color: var(--color-gold-500); }
+.rift-admin .tabular { font-variant-numeric: tabular-nums; }
