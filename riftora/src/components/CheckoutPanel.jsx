@@ -157,6 +157,9 @@ export function PaymentStatus({ pending, cancelled, onPaid, onClose }) {
       setClaim({ busy: false, msg: null, error: err?.message || "We couldn't check that code. Please try again." });
     }
   }
+  const [tries, setTries] = useState(0);
+  const paidFired = useRef(false);
+
   useEffect(() => {
     if (state === "paid" || state === "failed") return undefined;
     let stop = false;
