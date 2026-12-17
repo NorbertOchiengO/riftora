@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ImagePlus, Package, Plus, ShoppingBag, Trash2 } from "lucide-react";
+import { CreditCard, ImagePlus, Package, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabase.js";
 import { callStaffFunction } from "../../lib/opsApi.js";
 import { products as builtIn, shopCategories, formatKES } from "../../data/products.js";
@@ -21,8 +21,8 @@ export function ShopPanel() {
   return (
     <section className="space-y-4">
       <PageHeader title="Shop" subtitle="Manage the products customers can buy and follow their orders. Payments are recorded automatically and cannot be edited here." />
-      <Pills label="Shop section" value={tab} onChange={setTab} options={[{ value: "products", label: "Products" }, { value: "orders", label: "Orders" }]} />
-      {tab === "products" ? <Products /> : <Orders />}
+      <Pills label="Shop section" value={tab} onChange={setTab} options={[{ value: "products", label: "Products" }, { value: "orders", label: "Orders" }, { value: "payments", label: "Payments" }]} />
+      {tab === "products" ? <Products /> : tab === "orders" ? <Orders /> : <Payments />}
     </section>
   );
 }
@@ -267,13 +267,88 @@ function ProductEditor({ row, builtIn: base, existingIds, onClose, onSaved }) {
   );
 }
 
+
+/* ----------------------------------------------------------------- payments */
+// Every payment attempt, including ones that never went through. Read-only.
+const PAYMENT_STATUS = { initiated: "awaiting_payment", succeeded: "paid", failed: "payment_failed", cancelled: "payment_failed" };
+const PAYMENT_FILTERS = [["all", "All"], ["initiated", "Pending"], ["succeeded", "Paid"], ["failed", "Failed"]];
+const PAYMENT_COLUMNS = "id, order_id, provider, status, amount, currency, provider_ref, receipt, result_code, result_desc, created_at, shop_orders(reference, customer_name, customer_email)";
+
+function Payments() {
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(null);
+  const [opening, setOpening] = useState(false);
+  const [err, setErr] = useState(null);
+  const debounced = useDebounced(search);
+  const { rows, total, error, loading, page, pageSize, setPage, reload } = usePaged(async (from, to) => {
+    let q = supabase.from("payments").select(PAYMENT_COLUMNS, { count: "exact" });
+    if (filter === "failed") q = q.in("status", ["failed", "cancelled"]);
+    else if (filter !== "all") q = q.eq("status", filter);
+    const s = likeSafe(debounced);
+    if (s) {
+      const { data: ords } = await supabase.from("shop_orders").select("id").ilike("reference", `%${s}%`).limit(50);
+      const ids = (ords ?? []).map((o) => o.id);
+      q = q.or([`provider_ref.ilike.%${s}%`, `receipt.ilike.%${s}%`, ids.length ? `order_id.in.(${ids.join(",")})` : null].filter(Boolean).join(","));
+    }
+    return q.order("created_at", { ascending: false }).range(from, to);
+  }, [filter, debounced], 15);
+  const { rows: claims } = useRows(() => supabase.from("payment_claims").select("order_id, code").eq("status", "pending"), [rows?.length, page]);
+  const codeFor = (orderId) => (claims ?? []).filter((c) => c.order_id === orderId).map((c) => c.code).join(", ");
+
+  async function openOrder(orderId) {
+    setOpening(true); setErr(null);
+    const { data, error: e } = await supabase.from("shop_orders").select(ORDER_COLUMNS).eq("id", orderId).maybeSingle();
+    setOpening(false);
+    if (e || !data) { setErr("Couldn't open that order. Try again."); return; }
+    setOpen(data);
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <SearchInput className="max-w-md flex-1" value={search} onChange={setSearch} placeholder="Order number or transaction ID" label="Search payments" />
+        <Btn tone="quiet" onClick={reload}>Refresh</Btn>
+      </div>
+      <Pills label="Filter by payment status" value={filter} onChange={setFilter} options={PAYMENT_FILTERS.map(([value, label]) => ({ value, label }))} />
+      <p className="text-sm text-forest-700">Every attempt is listed, including ones that did not go through. Pending means the customer has not completed it yet, or it is waiting for you to check a code they entered.</p>
+      {(error || err) && <Notice tone="error">{error || err}</Notice>}
+      {loading && !rows && <Spinner />}
+      {rows?.length === 0 && <EmptyState icon={CreditCard} title="No payments here yet">Payment attempts appear when a customer pays at checkout. Nothing is invented.</EmptyState>}
+      {rows?.length > 0 && (
+        <TableWrap label="Payments">
+          <thead><tr><th className={th}>Date</th><th className={th}>Order no.</th><th className={th}>Customer</th><th className={th}>Method</th><th className={th}>Amount</th><th className={th}>Status</th><th className={th}>Transaction ID</th><th className={th}>Transaction message</th></tr></thead>
+          <tbody className="divide-y divide-forest-800/10">
+            {rows.map((p) => {
+              const code = codeFor(p.order_id);
+              return (
+                <tr key={p.id}>
+                  <td className={td}>{fmtDateTime(p.created_at)}</td>
+                  <td className={td}><button type="button" disabled={opening} onClick={() => openOrder(p.order_id)} className="font-semibold text-forest-800 underline-offset-2 hover:underline">{p.shop_orders?.reference ?? "—"}</button></td>
+                  <td className={td}><span className="block font-semibold">{p.shop_orders?.customer_name ?? "—"}</span><span className="block text-xs text-forest-700">{p.shop_orders?.customer_email}</span></td>
+                  <td className={td}>{p.provider === "mpesa" ? "M-Pesa" : "Card (Stripe)"}</td>
+                  <td className={`${td} tabular-nums`}>{formatKES(Number(p.amount))}</td>
+                  <td className={td}><StatusBadge status={PAYMENT_STATUS[p.status] ?? p.status} />{code && <span className="mt-1 block text-xs font-semibold text-clay-700">Code entered: {code}</span>}</td>
+                  <td className={`${td} font-mono text-xs`}>{p.receipt || p.provider_ref || "—"}</td>
+                  <td className={`${td} max-w-xs text-xs text-forest-700`}>{p.result_desc ? <span title={p.result_desc}>{p.result_code ? `${p.result_code}: ` : ""}{p.result_desc}</span> : p.status === "initiated" ? "Waiting for the customer" : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </TableWrap>
+      )}
+      <Pagination page={page} pageSize={pageSize} total={total} onPage={setPage} />
+      {open && <OrderModal order={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); reload(); }} />}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------- orders */
 const PAY_FILTERS = ["all", "paid", "awaiting_payment", "payment_failed"];
 const FULFIL = ["new", "packed", "dispatched", "delivered", "cancelled"];
 const ORDER_COLUMNS = "id, reference, status, fulfilment_status, customer_name, customer_email, customer_phone, delivery_note, subtotal, currency, payment_method, staff_note, created_at, paid_at";
 
 function Orders() {
-  const [filter, setFilter] = useState("paid");
+  const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(null);
   const debounced = useDebounced(search);
@@ -334,6 +409,15 @@ function OrderModal({ order, onClose, onSaved }) {
     } else toast.success("Code rejected.");
     setReviewing(null); reloadClaims(); onSaved();
   }
+  const [manual, setManual] = useState({ open: false, ref: "", note: "", busy: false });
+  async function confirmManually() {
+    setManual((m) => ({ ...m, busy: true })); setErr(null);
+    const { error } = await supabase.rpc("staff_mark_order_paid", { p_order: order.id, p_reference: manual.ref, p_note: manual.note });
+    if (error) { setManual((m) => ({ ...m, busy: false })); setErr(error.message?.replace(/^.*?:\s*/, "") || "Couldn't confirm this payment."); return; }
+    const r = await callStaffFunction("order-notify", { orderId: order.id }).catch(() => null);
+    toast.success(r?.ok === false ? "Marked paid. The confirmation email could not be sent." : "Marked paid. The customer has been emailed.");
+    onSaved();
+  }
   const [fulfil, setFulfil] = useState(order.fulfilment_status);
   const [note, setNote] = useState(order.staff_note ?? "");
   const [busy, setBusy] = useState(false);
@@ -376,6 +460,30 @@ function OrderModal({ order, onClose, onSaved }) {
             </ul>
           )}
         </div>
+        {!paid && (
+          <div className="rounded-xl border border-gold-500/40 bg-gold-400/10 p-3">
+            <p className="font-semibold">Payment received but this order has not updated?</p>
+            {!manual.open ? (
+              <>
+                <p className="mt-1 text-xs text-forest-700">If you can see the money on your M-Pesa statement or Stripe dashboard, you can confirm it here. The action is recorded under your name.</p>
+                <div className="mt-2"><Btn tone="forest" onClick={() => setManual((m) => ({ ...m, open: true }))}>Confirm payment manually</Btn></div>
+              </>
+            ) : (
+              <div className="mt-2 space-y-3">
+                <FormField id="m-ref" label={order.payment_method === "mpesa" ? "M-Pesa transaction ID" : "Stripe payment reference"} hint={`Check the amount is ${formatKES(Number(order.subtotal))} and the transaction ID is from your own statement.`}>
+                  <input id="m-ref" className={inputCls} value={manual.ref} onChange={(e) => setManual((m) => ({ ...m, ref: e.target.value.toUpperCase() }))} maxLength={100} autoComplete="off" />
+                </FormField>
+                <FormField id="m-note" label="Note (optional)">
+                  <input id="m-note" className={inputCls} value={manual.note} onChange={(e) => setManual((m) => ({ ...m, note: e.target.value }))} maxLength={200} placeholder="For example: seen on statement, customer called" />
+                </FormField>
+                <div className="flex gap-2">
+                  <Btn tone="quiet" onClick={() => setManual({ open: false, ref: "", note: "", busy: false })}>Cancel</Btn>
+                  <Btn tone="forest" loading={manual.busy} disabled={manual.ref.trim().length < 6} onClick={confirmManually}>Mark as paid</Btn>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {claims && claims.length > 0 && (
           <div>
             <p className="mb-1 font-semibold">M-Pesa codes entered by the customer</p>

@@ -178,4 +178,31 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM audit_log WHERE action='order.claim_verified') THEN RAISE EXCEPTION 'FAIL audit claim'; END IF;
   RAISE NOTICE 'PASS  claim confirmation is audited';
 END $$;
+-- ===== staff manual payment confirmation (migration 7)
+SELECT pg_temp.as_user('', 'service_role');
+INSERT INTO shop_orders (id, customer_name, customer_email, subtotal, currency, payment_method) VALUES
+ ('00000000-0000-0000-0000-00000000f006','C6','c6@t.invalid',800,'KES','mpesa'),
+ ('00000000-0000-0000-0000-00000000f007','C7','c7@t.invalid',800,'KES','card');
+INSERT INTO payments (id, order_id, provider, amount, currency, provider_ref) VALUES
+ ('00000000-0000-0000-0000-00000000f106','00000000-0000-0000-0000-00000000f006','mpesa',800,'KES','ws_CO_6'),
+ ('00000000-0000-0000-0000-00000000f107','00000000-0000-0000-0000-00000000f007','stripe',800,'KES','cs_test_7');
+RESET ROLE;
+INSERT INTO auth.users (id, email) VALUES ('00000000-0000-0000-0000-0000000000d9','dee@t.invalid');
+INSERT INTO staff_profiles (user_id, role, display_name, can_manage_enquiries) VALUES ('00000000-0000-0000-0000-0000000000d9','staff','Dee',true);
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000d9','authenticated');
+SELECT pg_temp.fail($$SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f006','QGH7ABC999','x')$$, 'staff without shop permission cannot confirm');
+RESET ROLE;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1','authenticated');
+SELECT pg_temp.fail($$SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f006','abc','x')$$, 'a transaction ID is required');
+SELECT pg_temp.eq((SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f006','qgh7abc999','seen on statement') IS NOT NULL), true, 'staff confirms a verified payment');
+SELECT pg_temp.eq((SELECT status FROM shop_orders WHERE id='00000000-0000-0000-0000-00000000f006'), 'paid', 'order is now paid');
+SELECT pg_temp.eq((SELECT receipt FROM payments WHERE id='00000000-0000-0000-0000-00000000f106'), 'QGH7ABC999', 'transaction ID stored on the payment');
+SELECT pg_temp.fail($$SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f006','QGH7ABC999','again')$$, 'cannot confirm twice');
+SELECT pg_temp.fail($$SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f007','QGH7ABC999','reuse')$$, 'a transaction ID cannot pay two orders');
+SELECT pg_temp.eq((SELECT staff_mark_order_paid('00000000-0000-0000-0000-00000000f007','pi_3Test12345','stripe dashboard') IS NOT NULL), true, 'card payment can be confirmed with a Stripe reference');
+RESET ROLE;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM audit_log WHERE action='order.payment_confirmed_manually') THEN RAISE EXCEPTION 'FAIL audit manual'; END IF;
+  RAISE NOTICE 'PASS  manual confirmation is audited';
+END $$;
 ROLLBACK;
